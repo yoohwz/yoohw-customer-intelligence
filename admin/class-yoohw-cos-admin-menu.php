@@ -379,6 +379,30 @@ final class YoOhw_COS_Admin_Menu {
 		echo '</div>';
 	}
 
+	private static function customers_menu_icon(): string {
+		// Use filled outlines so the legacy WordPress SVG painter can recolor the icon.
+		$svg = <<<'SVG'
+		<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#a7aaad">
+			<path fill-rule="evenodd" d="M4.75 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0zm1.5 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM15 8a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0zm1.5 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0z"/>
+			<path d="M3.25 16.5v-1.25a3.5 3.5 0 0 1 3.5-3.5h1a3.5 3.5 0 0 1 3.5 3.5v1.25h-1.5v-1.25a2 2 0 0 0-2-2h-1a2 2 0 0 0-2 2v1.25zM12 5.5h1.5v13H12z"/>
+			<path d="M16 11.75h1.25a3.5 3.5 0 0 1 3.5 3.5v1.25h-1.5v-1.25a2 2 0 0 0-2-2H16z"/>
+		</svg>
+		SVG;
+
+		if ( function_exists( 'wp_is_valid_icon_name' ) ) {
+			$collection = 'yoohw-customer-intelligence';
+			$icon_name  = $collection . '/customer-segments';
+			$label      = __( 'Customers', 'yoohw-customer-intelligence' );
+
+			if ( wp_register_icon_collection( $collection, array( 'label' => $label, 'public' => false ) )
+				&& wp_register_icon( $icon_name, array( 'label' => $label, 'content' => $svg ) ) ) {
+				return $icon_name;
+			}
+		}
+
+		return 'data:image/svg+xml;base64,' . base64_encode( $svg );
+	}
+
 	public static function register_menu(): void {
 		add_menu_page(
 			__( 'YoOhw Customer Intelligence for WooCommerce', 'yoohw-customer-intelligence' ),
@@ -386,7 +410,7 @@ final class YoOhw_COS_Admin_Menu {
 			'manage_woocommerce',
 			self::MENU_SLUG,
 			array( __CLASS__, 'render_overview_page' ),
-			'dashicons-groups',
+			self::customers_menu_icon(),
 			55.6
 		);
 
