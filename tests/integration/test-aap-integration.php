@@ -85,6 +85,23 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		$export = $exporters['yoohw-cos-aap-milestones']['callback']( $email );
 		$this->assertIsArray( $export );
 		$this->assertStringContainsString( 'Program application submitted', wp_json_encode( $export ) );
+		update_option( YoOhw_COS_Reset_Guard::OPTION, array( 'status' => 'ready', 'epoch' => wp_generate_uuid4() ) );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ), 'A Reset by older CIT invalidates retained milestones.' );
+		$this->assertSame( array(), $exporters['yoohw-cos-aap-milestones']['callback']( $email )['data'] );
+		delete_option( YoOhw_COS_Reset_Guard::OPTION );
+		$subject_sql = $wpdb->prepare( 'SELECT ID FROM %i WHERE ID = %d', $wpdb->users, $user );
+		$fail_subject_read = static function ( $query ) use ( $subject_sql ) {
+			return $subject_sql === $query ? 'SELECT nonexistent_subject_probe_column' : $query;
+		};
+		add_filter( 'query', $fail_subject_read );
+		try { $emit( $user, 'aap_phone_verified' ); }
+		finally { remove_filter( 'query', $fail_subject_read ); }
+		$this->assertCount( 6, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ), 'A SQL read error must not erase a valid timeline.' );
+
+		// Aging out the visible Membership entry does not make a repeated state a transition.
+		for ( $index = 0; $index < 50; ++$index ) { $emit( $user, 'aap_program_submitted' ); }
+		$emit( $user, 'aap_membership_inactive', 'aap_gold', true );
+		$this->assertSame( array_fill( 0, 50, 'aap_program_submitted' ), array_column( YoOhw_COS_AAP_Integration::profile_milestones( $customer, 100 ), 'event_type' ) );
 		for ( $page = 1; $page <= 5; ++$page ) {
 			$erased = YoOhw_COS_Privacy_Erasure::erase( $email, $page );
 			if ( $erased['done'] ) { break; }
