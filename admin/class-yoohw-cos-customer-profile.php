@@ -185,7 +185,7 @@ final class YoOhw_COS_Customer_Profile {
 		self::render_customer_orders( $orders, $customer );
 		echo '<div class="yoohw-cos-profile-notes-activity">';
 		self::render_customer_notes( (int) $customer['id'], $notes );
-		self::render_timeline( (int) $customer['id'], $events );
+		self::render_timeline( $customer, $events );
 		echo '</div></div>';
 
 		echo '<aside class="yoohw-cos-profile-side">';
@@ -922,8 +922,16 @@ final class YoOhw_COS_Customer_Profile {
 		return $html;
 	}
 
-	private static function render_timeline( int $customer_id, array $events ): void {
-		$total_events = YoOhw_COS_Events::get_customer_event_count( $customer_id );
+	private static function render_timeline( array $customer, array $events ): void {
+		$customer_id = (int) $customer['id'];
+		$milestones = YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 );
+		if ( $milestones ) {
+			$events = array_merge( $events, $milestones );
+			usort( $events, static function ( $first, $second ) {
+				return strcmp( $second['created_at'], $first['created_at'] ) ?: ( (int) $second['id'] <=> (int) $first['id'] );
+			} );
+			$events = array_slice( $events, 0, 20 );
+		}
 		$activity_url = add_query_arg(
 			array(
 				'page'        => 'yoohw-customer-intelligence-activity',
@@ -948,13 +956,21 @@ final class YoOhw_COS_Customer_Profile {
 		}
 
 		echo '<p class="yoohw-cos-muted">';
-		printf(
-			/* translators: 1: number of events currently shown, 2: total number of customer activity events. */
-			esc_html__( 'Showing the latest %1$s of %2$s activity events.', 'yoohw-customer-intelligence' ),
-			esc_html( number_format_i18n( count( $events ) ) ),
-			esc_html( number_format_i18n( $total_events ) )
-		);
-		echo ' <a href="' . esc_url( $activity_url ) . '">' . esc_html__( 'View all activity', 'yoohw-customer-intelligence' ) . '</a>';
+		if ( $milestones ) {
+			printf(
+				/* translators: %s: number of activity events shown. */
+				esc_html( _n( 'Showing the latest %s activity event.', 'Showing the latest %s activity events.', count( $events ), 'yoohw-customer-intelligence' ) ),
+				esc_html( number_format_i18n( count( $events ) ) )
+			);
+		} else {
+			printf(
+				/* translators: 1: number of events currently shown, 2: total number of customer activity events. */
+				esc_html__( 'Showing the latest %1$s of %2$s activity events.', 'yoohw-customer-intelligence' ),
+				esc_html( number_format_i18n( count( $events ) ) ),
+				esc_html( number_format_i18n( YoOhw_COS_Events::get_customer_event_count( $customer_id ) ) )
+			);
+		}
+		echo ' <a href="' . esc_url( $activity_url ) . '">' . esc_html( $milestones ? __( 'View general activity', 'yoohw-customer-intelligence' ) : __( 'View all activity', 'yoohw-customer-intelligence' ) ) . '</a>';
 		echo '</p>';
 
 		echo '<ol class="yoohw-cos-timeline">';
@@ -971,6 +987,8 @@ final class YoOhw_COS_Customer_Profile {
 				echo '<span class="yoohw-cos-badge yoohw-cos-badge--blacklist-source">' . esc_html__( 'Blacklist Manager', 'yoohw-customer-intelligence' ) . '</span>';
 			} elseif ( 'wc_blacklist_manager_premium' === $event_source && self::is_blacklist_manager_premium_integration_active() ) {
 				echo '<span class="yoohw-cos-badge yoohw-cos-badge--blacklist-premium-source">' . esc_html__( 'Blacklist Manager Premium', 'yoohw-customer-intelligence' ) . '</span>';
+			} elseif ( YoOhw_COS_AAP_Integration::EVENT_SOURCE === $event_source ) {
+				echo '<span class="yoohw-cos-badge">' . esc_html__( 'Advanced Accounts', 'yoohw-customer-intelligence' ) . '</span>';
 			}
 
 			echo '</div>';
@@ -1023,8 +1041,9 @@ final class YoOhw_COS_Customer_Profile {
 			'tag_removed'              => __( 'Tag removed', 'yoohw-customer-intelligence' ),
 		);
 
-		if ( isset( $labels[ $event_type ] ) ) {
-			return $labels[ $event_type ];
+		$label = $labels[ $event_type ] ?? YoOhw_COS_AAP_Integration::milestone_labels()[ $event_type ] ?? '';
+		if ( '' !== $label ) {
+			return $label;
 		}
 
 		return '' !== $event_type ? ucwords( str_replace( '_', ' ', $event_type ) ) : __( 'Activity', 'yoohw-customer-intelligence' );

@@ -10,6 +10,137 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		finally { ob_end_clean(); }
 	}
 
+	public function test_milestones_are_private_to_the_linked_profile_and_part_of_privacy_tools(): void {
+		global $wpdb;
+		delete_option( YoOhw_COS_Reset_Guard::OPTION );
+		YoOhw_COS_Reset_Guard::init();
+		require_once dirname( __DIR__ ) . '/fixtures/aap-milestone-provider.php';
+		$user = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$email = get_userdata( $user )->user_email;
+		$other = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$manager = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		get_userdata( $manager )->add_cap( 'manage_woocommerce' );
+		$id = YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $user, 'email' => 'aap-crm-link@example.test' ) );
+		$guest = YoOhw_COS_Customers::create_customer( array( 'email' => get_userdata( $other )->user_email ) );
+		$customer = YoOhw_COS_Customers::get_customer( $id );
+		add_role( 'aap_gold', 'Gold Membership' );
+		$emit = static function ( $uid, $type, $role = '', $ended = false ) {
+			do_action( 'wcaap_customer_milestone_v1', $uid, $type, $role, $ended );
+		};
+
+		wp_set_current_user( 0 );
+		$emit( $other, 'aap_phone_verified' );
+		$emit( $user, 'unknown_event' );
+		$emit( $user, 'aap_email_verified', 'not-a-role' );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold' );
+		$emit( $user, 'aap_email_verified' );
+		$emit( $user, 'aap_phone_verified' );
+		$emit( $user, 'aap_program_submitted' );
+		$emit( $user, 'aap_membership_active', 'aap_gold' );
+		$emit( $user, 'aap_membership_active', 'aap_gold' );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold', true );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold' );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+		$this->assertSame( array(), YoOhw_COS_Events::get_customer_events( $id ) );
+
+		wp_set_current_user( $manager );
+		$rows = YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 );
+		$this->assertSame( array( 'aap_membership_inactive', 'aap_membership_active', 'aap_program_submitted', 'aap_phone_verified', 'aap_email_verified' ), array_column( $rows, 'event_type' ) );
+		$this->assertSame( 'Gold Membership', $rows[0]['description'] );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( YoOhw_COS_Customers::get_customer( $guest ), 20 ) );
+		$this->assertNotContains( YoOhw_COS_AAP_Integration::EVENT_SOURCE, array_column( YoOhw_COS_Events::get_grouped_counts( 'event_source' ), 'label' ) );
+		ob_start();
+		try { YoOhw_COS_Customer_Profile::render( $id ); $profile = ob_get_contents(); }
+		finally { ob_end_clean(); }
+		$this->assertStringContainsString( 'Program application submitted', $profile );
+		$this->assertStringContainsString( 'Email verified', $profile );
+		$this->assertStringContainsString( 'AAP Membership inactive', $profile );
+		$this->assertStringContainsString( 'Gold Membership', $profile );
+
+		$wpdb->insert( YoOhw_COS_DB::customers_table(), array( 'wp_user_id' => $user, 'email' => 'duplicate-aap-link@example.test', 'created_at' => YoOhw_COS_DB::now(), 'updated_at' => YoOhw_COS_DB::now() ) );
+		$duplicate = (int) $wpdb->insert_id;
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+		$emit( $user, 'aap_phone_verified' );
+		$this->assertCount( 5, YoOhw_COS_AAP_Integration::export_milestones( $email )['data'], 'Canonical export uses the original profile even when the staff view cannot disambiguate duplicate links.' );
+		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $duplicate ) );
+		$this->assertCount( 5, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+
+		// Delete a second subject immediately before the event row is written.
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		$deleted_user = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$this->assertGreaterThan( 0, YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $deleted_user, 'email' => get_userdata( $deleted_user )->user_email ) ) );
+		$delete_subject = static function ( $query ) use ( $deleted_user, &$delete_subject ) {
+			if ( 0 === strpos( $query, 'INSERT INTO `' . $GLOBALS['wpdb']->usermeta . '`' ) && false !== strpos( $query, YoOhw_COS_AAP_Integration::MILESTONE_META ) ) {
+				remove_filter( 'query', $delete_subject );
+				wp_delete_user( $deleted_user );
+			}
+			return $query;
+		};
+		add_filter( 'query', $delete_subject );
+		try { $emit( $deleted_user, 'aap_phone_verified' ); }
+		finally { remove_filter( 'query', $delete_subject ); }
+		$this->assertFalse( get_userdata( $deleted_user ) );
+		$this->assertFalse( metadata_exists( 'user', $deleted_user, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+
+		$exporters = apply_filters( 'wp_privacy_personal_data_exporters', array() );
+		$export = $exporters['yoohw-cos-aap-milestones']['callback']( $email );
+		$this->assertIsArray( $export );
+		$this->assertStringContainsString( 'Program application submitted', wp_json_encode( $export ) );
+		update_option( YoOhw_COS_Reset_Guard::OPTION, array( 'status' => 'pending', 'epoch' => wp_generate_uuid4() ) );
+		$this->assertWPError( $exporters['yoohw-cos-aap-milestones']['callback']( $email ) );
+		update_option( YoOhw_COS_Reset_Guard::OPTION, array( 'status' => 'ready', 'epoch' => wp_generate_uuid4() ) );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ), 'A Reset by older CIT invalidates retained milestones.' );
+		$this->assertSame( array(), $exporters['yoohw-cos-aap-milestones']['callback']( $email )['data'] );
+		delete_option( YoOhw_COS_Reset_Guard::OPTION );
+		$subject_sql = $wpdb->prepare( 'SELECT ID FROM %i WHERE ID = %d', $wpdb->users, $user );
+		$fail_subject_read = static function ( $query ) use ( $subject_sql ) {
+			return $subject_sql === $query ? 'SELECT nonexistent_subject_probe_column' : $query;
+		};
+		add_filter( 'query', $fail_subject_read );
+		try { $emit( $user, 'aap_phone_verified' ); }
+		finally { remove_filter( 'query', $fail_subject_read ); }
+		$this->assertCount( 6, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ), 'A SQL read error must not erase a valid timeline.' );
+
+		// Aging out the visible Membership entry does not make a repeated state a transition.
+		for ( $index = 0; $index < 50; ++$index ) { $emit( $user, 'aap_program_submitted' ); }
+		$emit( $user, 'aap_membership_inactive', 'aap_gold', true );
+		$this->assertSame( array_fill( 0, 50, 'aap_program_submitted' ), array_column( YoOhw_COS_AAP_Integration::profile_milestones( $customer, 100 ), 'event_type' ) );
+		for ( $page = 1; $page <= 5; ++$page ) {
+			$erased = YoOhw_COS_Privacy_Erasure::erase( $customer['email'], $page );
+			$this->assertSame( array(), $exporters['yoohw-cos-aap-milestones']['callback']( $email )['data'] );
+			if ( $erased['done'] ) { break; }
+		}
+		$this->assertTrue( $erased['done'] );
+		$this->assertFalse( metadata_exists( 'user', $user, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+
+		$unlinked = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$unlinked_email = get_userdata( $unlinked )->user_email;
+		$unlinked_id = YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $unlinked, 'email' => $unlinked_email ) );
+		$emit( $unlinked, 'aap_email_verified' );
+		$this->assertTrue( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+		$wpdb->update( YoOhw_COS_DB::customers_table(), array( 'wp_user_id' => $other ), array( 'id' => $unlinked_id ) );
+		$this->assertSame( array( 'data' => array(), 'done' => true ), YoOhw_COS_AAP_Integration::export_milestones( $unlinked_email ), 'A profile reassigned to another account invalidates its old timeline.' );
+		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $unlinked_id ) );
+		$this->assertSame( array( 'data' => array(), 'done' => true ), YoOhw_COS_AAP_Integration::export_milestones( $unlinked_email ), 'A permanently missing profile does not stall other privacy exporters.' );
+		$broken_meta_query = static function ( $query ) use ( $unlinked ) {
+			return 0 === strpos( $query, 'SELECT user_id, meta_key, meta_value FROM ' ) && false !== strpos( $query, 'user_id IN (' . $unlinked . ')' )
+				? 'SELECT nonexistent_user_meta_probe' : $query;
+		};
+		$suppress = $wpdb->suppress_errors();
+		add_filter( 'query', $broken_meta_query );
+		try { $failed_erase = YoOhw_COS_Privacy_Erasure::erase( $unlinked_email ); }
+		finally {
+			remove_filter( 'query', $broken_meta_query );
+			$wpdb->suppress_errors( $suppress );
+		}
+		$this->assertFalse( $failed_erase['done'] );
+		wp_cache_delete( $unlinked, 'user_meta' );
+		$this->assertTrue( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+		YoOhw_COS_Privacy_Erasure::erase( $unlinked_email );
+		$this->assertFalse( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+		remove_role( 'aap_gold' );
+	}
+
 	public function test_optional_provider_identity_permissions_rendering_and_failure(): void {
 		global $wpdb;
 		delete_option( YoOhw_COS_Reset_Guard::OPTION );
