@@ -150,14 +150,19 @@ final class YoOhw_COS_AAP_Integration {
 			$state = self::current_milestone_state( $user_id );
 			if ( null === $state ) { return $retry; }
 			if ( empty( $state['rows'] ) ) { return $empty; }
-			$links = self::linked_profiles( $user_id );
-			if ( null === $links ) { return $retry; }
-			if ( 1 !== count( $links ) ) { return $retry; }
+			$customer_id = self::positive_id( $state['customer_id'] ?? null );
+			if ( ! $customer_id ) { return $empty; }
+			// This export subject is the verified WordPress user, so use the original profile ID.
+			$link = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the exact original link, without resolving from email.
+				'SELECT email FROM %i WHERE id = %d AND wp_user_id = %d', YoOhw_COS_DB::customers_table(), $customer_id, $user_id
+			), ARRAY_A );
+			if ( $wpdb->last_error ) { return $retry; }
+			if ( ! $link ) { return $empty; }
 			$identity = YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $user->user_email ), true );
-			$alias = YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $links[0]['email'] ), true );
+			$alias = YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $link['email'] ), true );
 			if ( null === $identity || null === $alias ) { return $retry; }
 			if ( $identity || $alias ) { return $empty; }
-			$stored = self::stored_milestones( $state, (int) $links[0]['id'] );
+			$stored = self::stored_milestones( $state, $customer_id );
 			$data = array();
 			foreach ( $stored['rows'] as $index => $row ) {
 				$data[] = array(

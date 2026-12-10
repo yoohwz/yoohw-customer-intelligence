@@ -62,7 +62,8 @@ when an older CIT version is loaded. An older-version Reset or removal of the or
 CRM link invalidates its visibility. Reset, WordPress privacy tools, and user deletion
 in the current version remove the corresponding milestones. A privacy erasure for an
 exact CRM email alias also removes the milestones bound to that CRM profile. A reset
-or temporary database failure makes an export retry. Contact
+or temporary database failure makes an export retry. Canonical exports use the exact
+original CRM profile and WordPress account pair. Contact
 values, application contents, notes, proof material and order IDs are excluded. Capture
 does not create or change a customer link. Events are limited to future observations
 from the compatible AAP integration, and AAP and CIT can each run independently.
