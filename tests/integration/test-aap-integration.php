@@ -61,6 +61,7 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		$duplicate = (int) $wpdb->insert_id;
 		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
 		$emit( $user, 'aap_phone_verified' );
+		$this->assertWPError( YoOhw_COS_AAP_Integration::export_milestones( $email ) );
 		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $duplicate ) );
 		$this->assertCount( 5, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
 
@@ -111,6 +112,30 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		}
 		$this->assertTrue( $erased['done'] );
 		$this->assertFalse( metadata_exists( 'user', $user, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+
+		$unlinked = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$unlinked_email = get_userdata( $unlinked )->user_email;
+		$unlinked_id = YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $unlinked, 'email' => $unlinked_email ) );
+		$emit( $unlinked, 'aap_email_verified' );
+		$this->assertTrue( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $unlinked_id ) );
+		$this->assertWPError( YoOhw_COS_AAP_Integration::export_milestones( $unlinked_email ) );
+		$broken_meta_query = static function ( $query ) use ( $unlinked ) {
+			return 0 === strpos( $query, 'SELECT user_id, meta_key, meta_value FROM ' ) && false !== strpos( $query, 'user_id IN (' . $unlinked . ')' )
+				? 'SELECT nonexistent_user_meta_probe' : $query;
+		};
+		$suppress = $wpdb->suppress_errors();
+		add_filter( 'query', $broken_meta_query );
+		try { $failed_erase = YoOhw_COS_Privacy_Erasure::erase( $unlinked_email ); }
+		finally {
+			remove_filter( 'query', $broken_meta_query );
+			$wpdb->suppress_errors( $suppress );
+		}
+		$this->assertFalse( $failed_erase['done'] );
+		wp_cache_delete( $unlinked, 'user_meta' );
+		$this->assertTrue( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+		YoOhw_COS_Privacy_Erasure::erase( $unlinked_email );
+		$this->assertFalse( metadata_exists( 'user', $unlinked, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
 		remove_role( 'aap_gold' );
 	}
 

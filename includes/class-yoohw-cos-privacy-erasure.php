@@ -173,10 +173,6 @@ final class YoOhw_COS_Privacy_Erasure {
 			if ( ! self::ensure_receipts( $identities ) ) {
 				return self::result( false, false, false, true );
 			}
-			if ( $user_id && ! is_multisite() && metadata_exists( 'user', $user_id, YoOhw_COS_AAP_Integration::MILESTONE_META ) ) {
-				$removed = delete_user_meta( $user_id, YoOhw_COS_AAP_Integration::MILESTONE_META );
-				return self::result( $removed, true, false, ! $removed );
-			}
 			$snapshot_option = self::order_link_option_name( $email );
 			$snapshot_status = null === $snapshot_option ? 'retry' : self::ensure_order_link_snapshot( $snapshot_option, $email, $user_id );
 			if ( 'ok' !== $snapshot_status ) {
@@ -185,6 +181,10 @@ final class YoOhw_COS_Privacy_Erasure {
 					$result['messages'][] = __( 'More Customer Intelligence order facts were found than can be safely prepared in one erasure page. Contact the site administrator; no Customer Intelligence data was deleted.', 'yoohw-customer-intelligence' );
 				}
 				return $result;
+			}
+			$milestones_removed = YoOhw_COS_AAP_Integration::erase_user_milestones( $user_id );
+			if ( 0 !== $milestones_removed ) {
+				return self::result( 1 === $milestones_removed, true, false, null === $milestones_removed );
 			}
 			if ( $user_id ) {
 				$profile = $wpdb->get_row( $wpdb->prepare( 'SELECT id, email, wp_user_id FROM %i WHERE (email = %s AND BINARY email = BINARY %s) OR wp_user_id = %d ORDER BY id ASC LIMIT 1 FOR UPDATE', $table, $email, $email, $user_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
@@ -196,7 +196,7 @@ final class YoOhw_COS_Privacy_Erasure {
 			}
 			if ( $profile ) {
 				$customer_id = (int) $profile['id'];
-				$milestones_removed = YoOhw_COS_AAP_Integration::erase_profile_milestones( (int) $profile['wp_user_id'], $customer_id );
+				$milestones_removed = YoOhw_COS_AAP_Integration::erase_user_milestones( (int) $profile['wp_user_id'], $customer_id );
 				if ( 0 !== $milestones_removed ) {
 					return self::result( 1 === $milestones_removed, true, false, null === $milestones_removed );
 				}
