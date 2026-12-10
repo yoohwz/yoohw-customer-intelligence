@@ -38,12 +38,13 @@ final class YoOhw_COS_AAP_Integration {
 		try {
 			$user = get_userdata( $user_id );
 			$links = $user ? self::linked_profiles( $user_id ) : array();
-			if ( 1 !== count( $links )
+			if ( null === $links || 1 !== count( $links )
 				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $user->user_email ), true )
 				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $links[0]['email'] ), true ) ) { return; }
 			wp_cache_delete( $user_id, 'user_meta' );
 			$customer_id = (int) $links[0]['id'];
 			$stored = self::stored_milestones( $user_id, $customer_id );
+			if ( null === $stored ) { return; }
 			$rows = $stored['rows'];
 			$roles = array_intersect_key( $stored['roles'], wp_roles()->get_names() );
 			if ( $membership ) {
@@ -69,12 +70,15 @@ final class YoOhw_COS_AAP_Integration {
 	}
 
 	/** Never read another plugin's meta or publish raw stored payloads. */
-	private static function stored_milestones( int $user_id, int $customer_id ): array {
+	private static function stored_milestones( int $user_id, int $customer_id ): ?array {
+		global $wpdb;
 		$empty = array( 'rows' => array(), 'roles' => array() );
 		$state = get_user_meta( $user_id, self::MILESTONE_META, true );
+		if ( $wpdb->last_error ) { return null; }
 		if ( ! is_array( $state ) || ! is_array( $state['rows'] ?? null ) || ! is_array( $state['roles'] ?? null ) ) { return $empty; }
 		$reset = YoOhw_COS_Reset_Guard::state();
-		if ( 'ready' !== $reset['status'] || $reset['epoch'] !== ( $state['epoch'] ?? null ) || $customer_id !== ( $state['customer_id'] ?? null ) ) { return $empty; }
+		if ( 'ready' !== $reset['status'] ) { return null; }
+		if ( $reset['epoch'] !== ( $state['epoch'] ?? null ) || $customer_id !== ( $state['customer_id'] ?? null ) ) { return $empty; }
 		$labels = self::milestone_labels();
 		$rows = array_values( array_filter( array_slice( $state['rows'], 0, self::MILESTONE_LIMIT ), static function ( $row ) use ( $labels ) {
 			return is_array( $row ) && is_string( $row['type'] ?? null ) && isset( $labels[ $row['type'] ] )
@@ -88,6 +92,17 @@ final class YoOhw_COS_AAP_Integration {
 
 	public static function delete_milestones( int $user_id ): void {
 		if ( ! is_multisite() ) { delete_user_meta( $user_id, self::MILESTONE_META ); }
+	}
+
+	/** A CRM-only privacy alias authorizes deleting only the milestones bound to that profile. */
+	public static function erase_profile_milestones( int $user_id, int $customer_id ): ?int {
+		global $wpdb;
+		if ( is_multisite() || $user_id < 1 ) { return 0; }
+		wp_cache_delete( $user_id, 'user_meta' );
+		$state = get_user_meta( $user_id, self::MILESTONE_META, true );
+		if ( $wpdb->last_error ) { return null; }
+		if ( ! is_array( $state ) || $customer_id !== ( $state['customer_id'] ?? null ) ) { return 0; }
+		return delete_user_meta( $user_id, self::MILESTONE_META ) ? 1 : null;
 	}
 
 	public static function clear_milestones(): void {
@@ -107,13 +122,31 @@ final class YoOhw_COS_AAP_Integration {
 		return $exporters;
 	}
 
-	public static function export_milestones( $email, $page = 1 ): array {
-		$data = array();
-		$user = ! is_multisite() && 1 === (int) $page && is_string( $email ) ? get_user_by( 'email', $email ) : false;
-		$links = $user ? self::linked_profiles( (int) $user->ID ) : array();
-		if ( 1 === count( $links ) && 0 === strcasecmp( $user->user_email, trim( $email ) )
-			&& false === YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => (int) $user->ID, 'email' => $user->user_email ) ) ) {
-			foreach ( self::stored_milestones( (int) $user->ID, (int) $links[0]['id'] )['rows'] as $index => $row ) {
+	public static function export_milestones( $email, $page = 1 ) {
+		global $wpdb;
+		$empty = array( 'data' => array(), 'done' => true );
+		if ( is_multisite() || 1 !== (int) $page || ! is_string( $email ) || ! is_email( trim( $email ) ) ) { return $empty; }
+		$retry = new WP_Error( 'yoohw_cos_privacy_retry', __( 'Customer Intelligence data is temporarily unavailable. Retry the personal data export after Reset or database recovery completes.', 'yoohw-customer-intelligence' ) );
+		$lock = YoOhw_COS_Reset_Guard::lock_name();
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $lock ) ) ) { return $retry; } // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Coordinate with native CIT Reset.
+		try {
+			if ( ! YoOhw_COS_Reset_Guard::ready() ) { return $retry; }
+			$user = get_user_by( 'email', trim( $email ) );
+			if ( $wpdb->last_error ) { return $retry; }
+			if ( ! $user || 0 !== strcasecmp( $user->user_email, trim( $email ) ) ) { return $empty; }
+			$user_id = (int) $user->ID;
+			$links = self::linked_profiles( $user_id );
+			if ( null === $links ) { return $retry; }
+			if ( 1 !== count( $links ) ) { return $empty; }
+			$identity = YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $user->user_email ), true );
+			$alias = YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $links[0]['email'] ), true );
+			if ( null === $identity || null === $alias ) { return $retry; }
+			if ( $identity || $alias ) { return $empty; }
+			wp_cache_delete( $user_id, 'user_meta' );
+			$stored = self::stored_milestones( $user_id, (int) $links[0]['id'] );
+			if ( null === $stored ) { return $retry; }
+			$data = array();
+			foreach ( $stored['rows'] as $index => $row ) {
 				$data[] = array(
 					'group_id'    => 'yoohw-cos-aap-milestones',
 					'group_label' => __( 'Advanced Accounts activity in Customer Intelligence', 'yoohw-customer-intelligence' ),
@@ -125,17 +158,21 @@ final class YoOhw_COS_AAP_Integration {
 					),
 				);
 			}
+			return array( 'data' => $data, 'done' => true );
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Release the owned export lock.
 		}
-		return array( 'data' => $data, 'done' => true );
 	}
 
 	/** Read only after resolving the same permissions and unique link as the summary. */
 	public static function profile_milestones( array $customer, int $limit ): array {
 		if ( ! self::milestones_available() || ! current_user_can( 'manage_woocommerce' ) ) { return array(); }
-		$user_id = self::linked_user( $customer );
-		if ( ! $user_id || ! current_user_can( 'edit_user', $user_id ) ) { return array(); }
-		$rows = array_slice( self::stored_milestones( $user_id, (int) $customer['id'] )['rows'], 0, max( 0, $limit ) );
-		if ( $rows && false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id ) ) ) { return array(); }
+		$link = self::linked_profile( $customer );
+		if ( ! $link || ! current_user_can( 'edit_user', $link['wp_user_id'] ) ) { return array(); }
+		$user_id = (int) $link['wp_user_id'];
+		$stored = self::stored_milestones( $user_id, (int) $customer['id'] );
+		$rows = array_slice( $stored['rows'] ?? array(), 0, max( 0, $limit ) );
+		if ( $rows && false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $link['email'] ) ) ) { return array(); }
 		$events = array();
 		foreach ( $rows as $index => $row ) {
 			$events[] = array(
@@ -154,8 +191,9 @@ final class YoOhw_COS_AAP_Integration {
 		if ( ! current_user_can( 'manage_woocommerce' ) || ! defined( $provider . '::VERSION' ) || 2 !== $provider::VERSION || ! is_callable( array( $provider, 'read' ) ) ) {
 			return;
 		}
-		$user_id = self::linked_user( $customer );
-		if ( ! $user_id || ! current_user_can( 'edit_user', $user_id ) ) { return; }
+		$link = self::linked_profile( $customer );
+		if ( ! $link || ! current_user_can( 'edit_user', $link['wp_user_id'] ) ) { return; }
+		$user_id = (int) $link['wp_user_id'];
 		try { $data = $provider::read( $user_id ); }
 		catch ( Throwable $error ) { return; }
 		if ( ! self::valid_summary( $data, $user_id ) || ! in_array( true, $data['features'], true ) ) { return; }
@@ -168,22 +206,22 @@ final class YoOhw_COS_AAP_Integration {
 	}
 
 	/** A CRM ID and a WordPress user ID are separate namespaces. No email/phone fallback. */
-	private static function linked_user( array $customer ): int {
+	private static function linked_profile( array $customer ): ?array {
 		$user_id = self::positive_id( $customer['wp_user_id'] ?? null );
 		$customer_id = self::positive_id( $customer['id'] ?? null );
 		if ( ! $user_id || ! $customer_id || ! get_userdata( $user_id ) ) {
-			return 0;
+			return null;
 		}
 		$links = self::linked_profiles( $user_id );
-		return 1 === count( $links ) && $customer_id === self::positive_id( $links[0]['id'] ) ? $user_id : 0;
+		return null !== $links && 1 === count( $links ) && $customer_id === self::positive_id( $links[0]['id'] ) ? $links[0] : null;
 	}
 
-	private static function linked_profiles( int $user_id ): array {
+	private static function linked_profiles( int $user_id ): ?array {
 		global $wpdb;
 		$links = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the persisted, unique CRM link without mutating identity state.
-			'SELECT id, email FROM %i WHERE wp_user_id = %d ORDER BY id LIMIT 2', YoOhw_COS_DB::customers_table(), $user_id
+			'SELECT id, email, wp_user_id FROM %i WHERE wp_user_id = %d ORDER BY id LIMIT 2', YoOhw_COS_DB::customers_table(), $user_id
 		), ARRAY_A );
-		return ! $wpdb->last_error && is_array( $links ) ? $links : array();
+		return ! $wpdb->last_error && is_array( $links ) ? $links : null;
 	}
 
 	private static function positive_id( $value ): int {

@@ -187,15 +187,19 @@ final class YoOhw_COS_Privacy_Erasure {
 				return $result;
 			}
 			if ( $user_id ) {
-				$profile = $wpdb->get_row( $wpdb->prepare( 'SELECT id, email FROM %i WHERE (email = %s AND BINARY email = BINARY %s) OR wp_user_id = %d ORDER BY id ASC LIMIT 1 FOR UPDATE', $table, $email, $email, $user_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
+				$profile = $wpdb->get_row( $wpdb->prepare( 'SELECT id, email, wp_user_id FROM %i WHERE (email = %s AND BINARY email = BINARY %s) OR wp_user_id = %d ORDER BY id ASC LIMIT 1 FOR UPDATE', $table, $email, $email, $user_id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
 			} else {
-				$profile = $wpdb->get_row( $wpdb->prepare( 'SELECT id, email FROM %i WHERE (email = %s AND BINARY email = BINARY %s) ORDER BY id ASC LIMIT 1 FOR UPDATE', $table, $email, $email ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
+				$profile = $wpdb->get_row( $wpdb->prepare( 'SELECT id, email, wp_user_id FROM %i WHERE (email = %s AND BINARY email = BINARY %s) ORDER BY id ASC LIMIT 1 FOR UPDATE', $table, $email, $email ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
 			}
 			if ( '' !== $wpdb->last_error ) {
 				return self::result( false, false, false, true );
 			}
 			if ( $profile ) {
 				$customer_id = (int) $profile['id'];
+				$milestones_removed = YoOhw_COS_AAP_Integration::erase_profile_milestones( (int) $profile['wp_user_id'], $customer_id );
+				if ( 0 !== $milestones_removed ) {
+					return self::result( 1 === $milestones_removed, true, false, null === $milestones_removed );
+				}
 				if ( YoOhw_COS_Dependent_Data::erase( $customer_id ) > 0 ) {
 					return self::result( true, true, false );
 				}

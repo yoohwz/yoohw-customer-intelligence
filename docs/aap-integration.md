@@ -60,7 +60,9 @@ CIT stores up to 50 milestones per WordPress user in private user metadata. A
 Membership event also stores the role and its plain label. This storage stays private
 when an older CIT version is loaded. An older-version Reset or removal of the original
 CRM link invalidates its visibility. Reset, WordPress privacy tools, and user deletion
-in the current version remove the corresponding milestones. Contact
+in the current version remove the corresponding milestones. A privacy erasure for an
+exact CRM email alias also removes the milestones bound to that CRM profile. A reset
+or temporary database failure makes an export retry. Contact
 values, application contents, notes, proof material and order IDs are excluded. Capture
 does not create or change a customer link. Events are limited to future observations
 from the compatible AAP integration, and AAP and CIT can each run independently.
