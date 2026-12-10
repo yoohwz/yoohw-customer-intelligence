@@ -4,6 +4,8 @@ defined( 'ABSPATH' ) || exit;
 /** Optional AAP integration. The persisted WordPress link is the sole identity boundary. */
 final class YoOhw_COS_AAP_Integration {
 	public const EVENT_SOURCE = 'wc_advanced_accounts_premium';
+	public const MILESTONE_META = '_yoohw_cos_aap_milestones';
+	private const MILESTONE_LIMIT = 50;
 
 	public static function init(): void {
 		add_action( 'wcaap_customer_milestone_v1', array( __CLASS__, 'capture_milestone' ), 10, 4 );
@@ -39,36 +41,86 @@ final class YoOhw_COS_AAP_Integration {
 			if ( 1 !== count( $links )
 				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $user->user_email ), true )
 				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $links[0]['email'] ), true ) ) { return; }
-			$role_key = $membership ? 'aap_role_' . sha1( $role ) : '';
+			wp_cache_delete( $user_id, 'user_meta' );
+			$rows = self::stored_milestones( $user_id );
 			if ( $membership ) {
-				$previous = $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read latest source status under the CIT guard.
-					'SELECT event_type FROM %i WHERE event_source = %s AND wp_user_id = %d AND customer_id IS NULL AND object_type = %s ORDER BY id DESC LIMIT 1',
-					YoOhw_COS_DB::events_table(), self::EVENT_SOURCE, $user_id, $role_key
-				) );
-				if ( $wpdb->last_error || $type === $previous || ( null === $previous && 'aap_membership_inactive' === $type && ! $confirmed_end ) ) { return; }
+				$previous = null;
+				foreach ( $rows as $row ) {
+					if ( $role === $row['role'] ) {
+						$previous = $row['type'];
+						break;
+					}
+				}
+				if ( $type === $previous || ( null === $previous && 'aap_membership_inactive' === $type && ! $confirmed_end ) ) { return; }
 			}
-			YoOhw_COS_Events::record( array(
-				'wp_user_id'   => $user_id,
-				'event_source' => self::EVENT_SOURCE,
-				'event_type'   => $type,
-				'object_type'  => $role_key,
-				'description'  => sanitize_text_field( $role_label ),
+			array_unshift( $rows, array(
+				'type'  => $type,
+				'role'  => $role,
+				'label' => sanitize_text_field( $role_label ),
+				'at'    => time(),
 			) );
+			if ( update_user_meta( $user_id, self::MILESTONE_META, wp_slash( array_slice( $rows, 0, self::MILESTONE_LIMIT ) ) ) ) {
+				// A concurrent user deletion may have run its cleanup before the write.
+				$subject = $wpdb->get_var( $wpdb->prepare( 'SELECT ID FROM %i WHERE ID = %d', $wpdb->users, $user_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bypass potentially stale user cache after writing.
+				if ( $user_id !== (int) $subject ) { self::delete_milestones( $user_id ); }
+			}
 		} finally {
 			$wpdb->suppress_errors( $suppress );
 			YoOhw_COS_Reset_Guard::leave();
 		}
 	}
 
+	/** Never read another plugin's meta or publish raw stored payloads. */
+	private static function stored_milestones( int $user_id ): array {
+		$rows = get_user_meta( $user_id, self::MILESTONE_META, true );
+		if ( ! is_array( $rows ) ) { return array(); }
+		$labels = self::milestone_labels();
+		return array_values( array_filter( array_slice( $rows, 0, self::MILESTONE_LIMIT ), static function ( $row ) use ( $labels ) {
+			return is_array( $row ) && is_string( $row['type'] ?? null ) && isset( $labels[ $row['type'] ] )
+				&& is_string( $row['role'] ?? null ) && is_string( $row['label'] ?? null ) && is_int( $row['at'] ?? null )
+				&& $row['at'] > 0 && $row['at'] <= time();
+		} ) );
+	}
+
 	public static function delete_milestones( int $user_id ): void {
+		if ( ! is_multisite() ) { delete_user_meta( $user_id, self::MILESTONE_META ); }
+	}
+
+	public static function clear_milestones(): void {
 		global $wpdb;
 		if ( is_multisite() ) { return; }
-		$suppress = $wpdb->suppress_errors();
-		try {
-			$wpdb->delete( YoOhw_COS_DB::events_table(), array( 'wp_user_id' => $user_id, 'event_source' => self::EVENT_SOURCE ), array( '%d', '%s' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Delete only the subject's private milestones.
-		} finally {
-			$wpdb->suppress_errors( $suppress );
+		delete_metadata( 'user', 0, self::MILESTONE_META, '', true );
+		if ( $wpdb->last_error ) {
+			throw new RuntimeException( 'Could not clear Advanced Accounts customer milestones.' );
 		}
+	}
+
+	public static function register_milestone_exporter( array $exporters ): array {
+		$exporters['yoohw-cos-aap-milestones'] = array(
+			'exporter_friendly_name' => __( 'Advanced Accounts activity in Customer Intelligence', 'yoohw-customer-intelligence' ),
+			'callback'               => array( __CLASS__, 'export_milestones' ),
+		);
+		return $exporters;
+	}
+
+	public static function export_milestones( $email, $page = 1 ): array {
+		$data = array();
+		$user = ! is_multisite() && 1 === (int) $page && is_string( $email ) ? get_user_by( 'email', $email ) : false;
+		if ( $user && 0 === strcasecmp( $user->user_email, trim( $email ) ) ) {
+			foreach ( self::stored_milestones( (int) $user->ID ) as $index => $row ) {
+				$data[] = array(
+					'group_id'    => 'yoohw-cos-aap-milestones',
+					'group_label' => __( 'Advanced Accounts activity in Customer Intelligence', 'yoohw-customer-intelligence' ),
+					'item_id'     => 'yoohw-cos-aap-' . $index,
+					'data'        => array(
+						array( 'name' => __( 'Event type', 'yoohw-customer-intelligence' ), 'value' => self::milestone_labels()[ $row['type'] ] ),
+						array( 'name' => __( 'Date', 'yoohw-customer-intelligence' ), 'value' => wp_date( DATE_ATOM, $row['at'] ) ),
+						array( 'name' => __( 'Membership role', 'yoohw-customer-intelligence' ), 'value' => sanitize_text_field( $row['label'] ) ),
+					),
+				);
+			}
+		}
+		return array( 'data' => $data, 'done' => true );
 	}
 
 	/** Read only after resolving the same permissions and unique link as the summary. */
@@ -76,15 +128,18 @@ final class YoOhw_COS_AAP_Integration {
 		if ( ! self::milestones_available() || ! current_user_can( 'manage_woocommerce' ) ) { return array(); }
 		$user_id = self::linked_user( $customer );
 		if ( ! $user_id || ! current_user_can( 'edit_user', $user_id ) ) { return array(); }
-		global $wpdb;
-		$rows = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Only the verified WordPress subject owns AAP milestones.
-			'SELECT id, event_type, event_source, description, created_at FROM %i WHERE wp_user_id = %d AND customer_id IS NULL AND event_source = %s ORDER BY created_at DESC, id DESC LIMIT %d',
-			YoOhw_COS_DB::events_table(), $user_id, self::EVENT_SOURCE, $limit
-		), ARRAY_A );
-		$labels = self::milestone_labels();
-		return ! $wpdb->last_error && is_array( $rows ) ? array_values( array_filter( $rows, static function ( $row ) use ( $labels ) {
-			return isset( $labels[ $row['event_type'] ] );
-		} ) ) : array();
+		$rows = array_slice( self::stored_milestones( $user_id ), 0, max( 0, $limit ) );
+		$events = array();
+		foreach ( $rows as $index => $row ) {
+			$events[] = array(
+				'id'           => self::MILESTONE_LIMIT - $index,
+				'event_type'   => $row['type'],
+				'event_source' => self::EVENT_SOURCE,
+				'description'  => sanitize_text_field( $row['label'] ),
+				'created_at'   => wp_date( 'Y-m-d H:i:s', $row['at'] ),
+			);
+		}
+		return $events;
 	}
 
 	public static function render_panel( array $customer ): void {

@@ -33,6 +33,7 @@ final class YoOhw_COS_Loader {
 		YoOhw_COS_Privacy_Exporter::init();
 		YoOhw_COS_Privacy_Erasure::init();
 		add_action( 'deleted_user', array( 'YoOhw_COS_AAP_Integration', 'delete_milestones' ) );
+		add_filter( 'wp_privacy_personal_data_exporters', array( 'YoOhw_COS_AAP_Integration', 'register_milestone_exporter' ) );
 
 		YoOhw_COS_Intelligence::init();
 		YoOhw_COS_Install::maybe_update();

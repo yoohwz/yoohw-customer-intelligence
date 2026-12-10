@@ -64,15 +64,33 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $duplicate ) );
 		$this->assertCount( 5, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
 
-		$export = YoOhw_COS_Privacy_Exporter::export( $email );
+		// Delete a second subject immediately before the event row is written.
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		$deleted_user = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$this->assertGreaterThan( 0, YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $deleted_user, 'email' => get_userdata( $deleted_user )->user_email ) ) );
+		$delete_subject = static function ( $query ) use ( $deleted_user, &$delete_subject ) {
+			if ( 0 === strpos( $query, 'INSERT INTO `' . $GLOBALS['wpdb']->usermeta . '`' ) && false !== strpos( $query, YoOhw_COS_AAP_Integration::MILESTONE_META ) ) {
+				remove_filter( 'query', $delete_subject );
+				wp_delete_user( $deleted_user );
+			}
+			return $query;
+		};
+		add_filter( 'query', $delete_subject );
+		try { $emit( $deleted_user, 'aap_phone_verified' ); }
+		finally { remove_filter( 'query', $delete_subject ); }
+		$this->assertFalse( get_userdata( $deleted_user ) );
+		$this->assertFalse( metadata_exists( 'user', $deleted_user, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
+
+		$exporters = apply_filters( 'wp_privacy_personal_data_exporters', array() );
+		$export = $exporters['yoohw-cos-aap-milestones']['callback']( $email );
 		$this->assertIsArray( $export );
-		$this->assertStringContainsString( 'aap_program_submitted', wp_json_encode( $export ) );
+		$this->assertStringContainsString( 'Program application submitted', wp_json_encode( $export ) );
 		for ( $page = 1; $page <= 5; ++$page ) {
 			$erased = YoOhw_COS_Privacy_Erasure::erase( $email, $page );
 			if ( $erased['done'] ) { break; }
 		}
 		$this->assertTrue( $erased['done'] );
-		$this->assertSame( '0', (string) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE wp_user_id = %d AND event_source = %s', YoOhw_COS_DB::events_table(), $user, YoOhw_COS_AAP_Integration::EVENT_SOURCE ) ) );
+		$this->assertFalse( metadata_exists( 'user', $user, YoOhw_COS_AAP_Integration::MILESTONE_META ) );
 		remove_role( 'aap_gold' );
 	}
 

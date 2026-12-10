@@ -4172,12 +4172,10 @@ final class YoOhw_COS_Admin_Menu {
 					c.email
 				FROM %i e
 				LEFT JOIN %i c ON e.customer_id = c.id
-				WHERE e.event_source <> %s
 				ORDER BY e.created_at DESC, e.id DESC
 				LIMIT %d",
 				$events_table,
 				$customers_table,
-				YoOhw_COS_AAP_Integration::EVENT_SOURCE,
 				$limit
 			),
 			ARRAY_A

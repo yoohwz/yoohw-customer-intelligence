@@ -14,6 +14,10 @@ if ( 'yes' !== get_option( 'yoohw_cos_remove_data_on_uninstall', 'no' ) ) {
 
 global $wpdb;
 
+if ( ! is_multisite() ) {
+	delete_metadata( 'user', 0, '_yoohw_cos_aap_milestones', '', true );
+}
+
 $yoohw_cos_table_suffixes = array(
 	'yoohw_cos_privacy_suppression',
 	'yoohw_cos_customer_segments',

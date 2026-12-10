@@ -56,9 +56,10 @@ user. A customer who has not yet been linked starts accruing events once linked.
 need `manage_woocommerce` and `edit_user` for the target to see these events, which are
 excluded from the general Activity page, overview and event notifications.
 
-CIT stores the timestamp, type and WordPress subject in the existing event table. A
-Membership event also stores a group key for the role and a plain role label. These
-events use the existing Reset and WordPress privacy export/erasure tools. Contact
+CIT stores up to 50 milestones per WordPress user in private user metadata. A
+Membership event also stores the role and its plain label. This storage stays private
+when an older CIT version is loaded. Reset, WordPress privacy tools, and user deletion
+remove the corresponding milestones. Contact
 values, application contents, notes, proof material and order IDs are excluded. Capture
 does not create or change a customer link. Events are limited to future observations
 from the compatible AAP integration, and AAP and CIT can each run independently.
