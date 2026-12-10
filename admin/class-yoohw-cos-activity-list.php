@@ -45,8 +45,8 @@ final class YoOhw_COS_Activity_List extends WP_List_Table {
 		$customer_id  = isset( $_REQUEST['customer_id'] ) ? absint( wp_unslash( $_REQUEST['customer_id'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin display/filter context; mutation handlers verify their own capability, nonce and Reset epoch.
 		$search       = isset( $_REQUEST['s'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['s'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin display/filter context; mutation handlers verify their own capability, nonce and Reset epoch.
 
-		$where  = 'WHERE 1=1';
-		$params = array();
+		$where  = 'WHERE e.event_source <> %s';
+		$params = array( YoOhw_COS_AAP_Integration::EVENT_SOURCE );
 
 		if ( '' !== $event_type ) {
 			$where   .= ' AND e.event_type = %s';
@@ -177,8 +177,8 @@ final class YoOhw_COS_Activity_List extends WP_List_Table {
 		$events_table    = YoOhw_COS_DB::events_table();
 		$customers_table = YoOhw_COS_DB::customers_table();
 
-		$where  = 'WHERE 1=1';
-		$params = array();
+		$where  = 'WHERE e.event_source <> %s';
+		$params = array( YoOhw_COS_AAP_Integration::EVENT_SOURCE );
 
 		if ( ! empty( $_GET['event_type'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin display/filter context; mutation handlers verify their own capability, nonce and Reset epoch.
 			$where   .= ' AND e.event_type = %s';

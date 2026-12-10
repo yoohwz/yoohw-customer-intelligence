@@ -10,6 +10,72 @@ final class YCI_AAP_Integration_Test extends WP_UnitTestCase {
 		finally { ob_end_clean(); }
 	}
 
+	public function test_milestones_are_private_to_the_linked_profile_and_part_of_privacy_tools(): void {
+		global $wpdb;
+		delete_option( YoOhw_COS_Reset_Guard::OPTION );
+		YoOhw_COS_Reset_Guard::init();
+		require_once dirname( __DIR__ ) . '/fixtures/aap-milestone-provider.php';
+		$user = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$email = get_userdata( $user )->user_email;
+		$other = self::factory()->user->create( array( 'role' => 'customer' ) );
+		$manager = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		get_userdata( $manager )->add_cap( 'manage_woocommerce' );
+		$id = YoOhw_COS_Customers::create_customer( array( 'wp_user_id' => $user, 'email' => 'aap-crm-link@example.test' ) );
+		$guest = YoOhw_COS_Customers::create_customer( array( 'email' => get_userdata( $other )->user_email ) );
+		$customer = YoOhw_COS_Customers::get_customer( $id );
+		add_role( 'aap_gold', 'Gold Membership' );
+		$emit = static function ( $uid, $type, $role = '', $ended = false ) {
+			do_action( 'wcaap_customer_milestone_v1', $uid, $type, $role, $ended );
+		};
+
+		wp_set_current_user( 0 );
+		$emit( $other, 'aap_phone_verified' );
+		$emit( $user, 'unknown_event' );
+		$emit( $user, 'aap_email_verified', 'not-a-role' );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold' );
+		$emit( $user, 'aap_email_verified' );
+		$emit( $user, 'aap_phone_verified' );
+		$emit( $user, 'aap_program_submitted' );
+		$emit( $user, 'aap_membership_active', 'aap_gold' );
+		$emit( $user, 'aap_membership_active', 'aap_gold' );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold', true );
+		$emit( $user, 'aap_membership_inactive', 'aap_gold' );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+		$this->assertSame( array(), YoOhw_COS_Events::get_customer_events( $id ) );
+
+		wp_set_current_user( $manager );
+		$rows = YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 );
+		$this->assertSame( array( 'aap_membership_inactive', 'aap_membership_active', 'aap_program_submitted', 'aap_phone_verified', 'aap_email_verified' ), array_column( $rows, 'event_type' ) );
+		$this->assertSame( 'Gold Membership', $rows[0]['description'] );
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( YoOhw_COS_Customers::get_customer( $guest ), 20 ) );
+		$this->assertNotContains( YoOhw_COS_AAP_Integration::EVENT_SOURCE, array_column( YoOhw_COS_Events::get_grouped_counts( 'event_source' ), 'label' ) );
+		ob_start();
+		try { YoOhw_COS_Customer_Profile::render( $id ); $profile = ob_get_contents(); }
+		finally { ob_end_clean(); }
+		$this->assertStringContainsString( 'Program application submitted', $profile );
+		$this->assertStringContainsString( 'Email verified', $profile );
+		$this->assertStringContainsString( 'AAP Membership inactive', $profile );
+		$this->assertStringContainsString( 'Gold Membership', $profile );
+
+		$wpdb->insert( YoOhw_COS_DB::customers_table(), array( 'wp_user_id' => $user, 'email' => 'duplicate-aap-link@example.test', 'created_at' => YoOhw_COS_DB::now(), 'updated_at' => YoOhw_COS_DB::now() ) );
+		$duplicate = (int) $wpdb->insert_id;
+		$this->assertSame( array(), YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+		$emit( $user, 'aap_phone_verified' );
+		$wpdb->delete( YoOhw_COS_DB::customers_table(), array( 'id' => $duplicate ) );
+		$this->assertCount( 5, YoOhw_COS_AAP_Integration::profile_milestones( $customer, 20 ) );
+
+		$export = YoOhw_COS_Privacy_Exporter::export( $email );
+		$this->assertIsArray( $export );
+		$this->assertStringContainsString( 'aap_program_submitted', wp_json_encode( $export ) );
+		for ( $page = 1; $page <= 5; ++$page ) {
+			$erased = YoOhw_COS_Privacy_Erasure::erase( $email, $page );
+			if ( $erased['done'] ) { break; }
+		}
+		$this->assertTrue( $erased['done'] );
+		$this->assertSame( '0', (string) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE wp_user_id = %d AND event_source = %s', YoOhw_COS_DB::events_table(), $user, YoOhw_COS_AAP_Integration::EVENT_SOURCE ) ) );
+		remove_role( 'aap_gold' );
+	}
+
 	public function test_optional_provider_identity_permissions_rendering_and_failure(): void {
 		global $wpdb;
 		delete_option( YoOhw_COS_Reset_Guard::OPTION );

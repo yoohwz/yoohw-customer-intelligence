@@ -32,6 +32,7 @@ final class YoOhw_COS_Loader {
 		}
 		YoOhw_COS_Privacy_Exporter::init();
 		YoOhw_COS_Privacy_Erasure::init();
+		add_action( 'deleted_user', array( 'YoOhw_COS_AAP_Integration', 'delete_milestones' ) );
 
 		YoOhw_COS_Intelligence::init();
 		YoOhw_COS_Install::maybe_update();
@@ -46,6 +47,7 @@ final class YoOhw_COS_Loader {
 		}
 
 		YoOhw_COS_Events::init();
+		YoOhw_COS_AAP_Integration::init();
 		YoOhw_COS_Customers::init();
 		YoOhw_COS_Tags::init();
 		YoOhw_COS_Notes::init();

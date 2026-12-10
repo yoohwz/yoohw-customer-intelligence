@@ -366,7 +366,7 @@ final class YoOhw_COS_Privacy_Erasure {
 	private static function first_unlinked_events( int $user_id ): ?array {
 		global $wpdb;
 		$rows = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
-			"SELECT id FROM %i WHERE customer_id IS NULL AND wp_user_id = %d AND event_source IN ('wc_blacklist_manager', 'wc_blacklist_manager_premium', 'wc_loyalty') ORDER BY id ASC LIMIT %d FOR UPDATE",
+			"SELECT id FROM %i WHERE customer_id IS NULL AND wp_user_id = %d AND event_source IN ('wc_blacklist_manager', 'wc_blacklist_manager_premium', 'wc_loyalty', 'wc_advanced_accounts_premium') ORDER BY id ASC LIMIT %d FOR UPDATE",
 			YoOhw_COS_DB::events_table(), $user_id, self::PAGE_SIZE
 		), ARRAY_A );
 		return '' === $wpdb->last_error && is_array( $rows ) ? $rows : null;
@@ -377,7 +377,7 @@ final class YoOhw_COS_Privacy_Erasure {
 		$ids = array_map( 'intval', array_column( $rows, 'id' ) );
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		$deleted = $wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists. Only a generated list of %d placeholders is interpolated; table and all IDs are supplied separately to prepare().
-			"DELETE FROM %i WHERE customer_id IS NULL AND wp_user_id = %d AND event_source IN ('wc_blacklist_manager', 'wc_blacklist_manager_premium', 'wc_loyalty') AND id IN ({$placeholders})", // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists. Only a generated list of %d placeholders is interpolated; table and all IDs are supplied separately to prepare(). Only a generated list of %d placeholders is interpolated; table and all IDs are supplied separately to prepare().
+			"DELETE FROM %i WHERE customer_id IS NULL AND wp_user_id = %d AND event_source IN ('wc_blacklist_manager', 'wc_blacklist_manager_premium', 'wc_loyalty', 'wc_advanced_accounts_premium') AND id IN ({$placeholders})", // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists. Only a generated list of %d placeholders is interpolated; table and all IDs are supplied separately to prepare(). Only a generated list of %d placeholders is interpolated; table and all IDs are supplied separately to prepare().
 			...array_merge( array( YoOhw_COS_DB::events_table(), $user_id ), $ids )
 		) );
 		return false === $deleted ? 0 : (int) $deleted;

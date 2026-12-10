@@ -37,8 +37,9 @@ final class YoOhw_COS_Events {
 		);
 
 		$args = wp_parse_args( $args, $defaults );
+		$is_aap_milestone = YoOhw_COS_AAP_Integration::EVENT_SOURCE === sanitize_key( (string) $args['event_source'] );
 
-		if ( empty( $args['event_type'] ) ) {
+		if ( empty( $args['event_type'] ) || ( $is_aap_milestone && ( ! empty( $args['customer_id'] ) || empty( $args['wp_user_id'] ) ) ) ) {
 			return 0;
 		}
 
@@ -122,7 +123,9 @@ final class YoOhw_COS_Events {
 
 		$event_id = absint( $wpdb->insert_id );
 
-		do_action( 'yoohw_cos_event_recorded', $event_id, $args );
+		if ( ! $is_aap_milestone ) {
+			do_action( 'yoohw_cos_event_recorded', $event_id, $args );
+		}
 
 		return $event_id;
 	}
@@ -426,8 +429,9 @@ final class YoOhw_COS_Events {
 
 		return (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom CRM/integration tables have no WordPress object API; operate on current persisted state.
 			$wpdb->prepare(
-				'SELECT COUNT(*) FROM %i',
-				$table
+				'SELECT COUNT(*) FROM %i WHERE event_source <> %s',
+				$table,
+				YoOhw_COS_AAP_Integration::EVENT_SOURCE
 			)
 		);
 	}
@@ -451,10 +455,12 @@ final class YoOhw_COS_Events {
 			$wpdb->prepare(
 				"SELECT %i as label, COUNT(*) as total
 				FROM %i
+				WHERE event_source <> %s
 				GROUP BY %i
 				ORDER BY total DESC",
 				$field,
 				$table,
+				YoOhw_COS_AAP_Integration::EVENT_SOURCE,
 				$field
 			),
 			ARRAY_A

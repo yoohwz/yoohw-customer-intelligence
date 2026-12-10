@@ -1,8 +1,8 @@
 # Advanced Accounts Premium profile summary
 
 CIT optionally renders Advanced Accounts information in the customer profile side column.
-It reads `WCAAP_Customer_Summary::read()` version 2 at request time. No provider data is
-persisted, exported, scored, segmented or added to the timeline. Existing generic
+It reads `WCAAP_Customer_Summary::read()` version 2 at request time. Summary data is
+not persisted, exported, scored or segmented. Existing generic
 Extensions facts/query contracts are unchanged.
 
 A unique persisted CRM `wp_user_id` link, an existing WordPress user, `manage_woocommerce` and `edit_user` for that user are required. CRM IDs are never used
@@ -19,8 +19,8 @@ admin URLs; all changes remain on native AAP/WordPress screens.
 
 The integration requires the coordinated AAP summary API; it deliberately does not probe
 private AAP metadata when the API is unavailable. It creates no schema, job, migration,
-account link or new account-management endpoint. Events, account discovery, filters and
-automation are outside this first version.
+account link or new account-management endpoint. Account discovery, filters and
+automation are outside this integration.
 
 `tests/integration/test-aap-integration.php` exercises real WordPress users/capabilities,
 CRM links and the rendered profile with a narrow AAP provider stand-in in both owned
@@ -41,3 +41,24 @@ semantics, with keyboard-native expandable source terms. Program approval has it
 badge and native review link. Manage account appears once in the card header; only
 applicable group links are shown. Existing profile colors/layout are reused with scoped,
 wrapping CSS. No JavaScript, persisted UI state or new management flow is added.
+
+## Customer profile activity
+
+With the AAP version 1 milestone producer available on a single WordPress site, CIT
+records successful email and phone verifications, program submissions, and paid AAP
+Membership status observations. The first active observation and subsequent changes
+for the same role appear in **Recent activity**, as does a confirmed Membership end.
+The event timestamp reflects the time CIT observed it. Membership status describes
+AAP order and subscription entitlement, independent of Loyalty. No past dates are inferred.
+
+Capture and display each require a unique, persisted CRM link to an existing WordPress
+user. A customer who has not yet been linked starts accruing events once linked. Staff
+need `manage_woocommerce` and `edit_user` for the target to see these events, which are
+excluded from the general Activity page, overview and event notifications.
+
+CIT stores the timestamp, type and WordPress subject in the existing event table. A
+Membership event also stores a group key for the role and a plain role label. These
+events use the existing Reset and WordPress privacy export/erasure tools. Contact
+values, application contents, notes, proof material and order IDs are excluded. Capture
+does not create or change a customer link. Events are limited to future observations
+from the compatible AAP integration, and AAP and CIT can each run independently.

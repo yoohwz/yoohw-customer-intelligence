@@ -1,8 +1,92 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-/** Optional, request-local AAP presentation. Never links identities or saves provider data. */
+/** Optional AAP integration. The persisted WordPress link is the sole identity boundary. */
 final class YoOhw_COS_AAP_Integration {
+	public const EVENT_SOURCE = 'wc_advanced_accounts_premium';
+
+	public static function init(): void {
+		add_action( 'wcaap_customer_milestone_v1', array( __CLASS__, 'capture_milestone' ), 10, 4 );
+	}
+
+	private static function milestones_available(): bool {
+		return ! is_multisite() && defined( 'WCAAP_Customer_Milestones::VERSION' ) && 1 === WCAAP_Customer_Milestones::VERSION
+			&& is_callable( array( 'WCAAP_Customer_Milestones', 'available' ) ) && WCAAP_Customer_Milestones::available();
+	}
+
+	public static function milestone_labels(): array {
+		return array(
+			'aap_email_verified'       => __( 'Email verified', 'yoohw-customer-intelligence' ),
+			'aap_phone_verified'       => __( 'Phone verified', 'yoohw-customer-intelligence' ),
+			'aap_program_submitted'   => __( 'Program application submitted', 'yoohw-customer-intelligence' ),
+			'aap_membership_active'   => __( 'AAP Membership active', 'yoohw-customer-intelligence' ),
+			'aap_membership_inactive' => __( 'AAP Membership inactive', 'yoohw-customer-intelligence' ),
+		);
+	}
+
+	public static function capture_milestone( $user_id, $type, $role, $confirmed_end ): void {
+		if ( ! self::milestones_available() || ! is_int( $user_id ) || $user_id < 1 || ! is_string( $type ) || ! isset( self::milestone_labels()[ $type ] ) || ! is_string( $role ) ) { return; }
+		if ( ! is_bool( $confirmed_end ) || ( $confirmed_end && 'aap_membership_inactive' !== $type ) ) { return; }
+		$membership = in_array( $type, array( 'aap_membership_active', 'aap_membership_inactive' ), true );
+		$role_label = $membership ? ( wp_roles()->get_names()[ $role ] ?? '' ) : '';
+		if ( $membership ? ( '' === $role_label || sanitize_key( $role ) !== $role ) : '' !== $role ) { return; }
+		if ( ! YoOhw_COS_Reset_Guard::enter( false ) ) { return; }
+		global $wpdb;
+		$suppress = $wpdb->suppress_errors();
+		try {
+			$user = get_userdata( $user_id );
+			$links = $user ? self::linked_profiles( $user_id ) : array();
+			if ( 1 !== count( $links )
+				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'wp_user_id' => $user_id, 'email' => $user->user_email ), true )
+				|| false !== YoOhw_COS_Privacy_Erasure::is_suppressed( array( 'email' => $links[0]['email'] ), true ) ) { return; }
+			$role_key = $membership ? 'aap_role_' . sha1( $role ) : '';
+			if ( $membership ) {
+				$previous = $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read latest source status under the CIT guard.
+					'SELECT event_type FROM %i WHERE event_source = %s AND wp_user_id = %d AND customer_id IS NULL AND object_type = %s ORDER BY id DESC LIMIT 1',
+					YoOhw_COS_DB::events_table(), self::EVENT_SOURCE, $user_id, $role_key
+				) );
+				if ( $wpdb->last_error || $type === $previous || ( null === $previous && 'aap_membership_inactive' === $type && ! $confirmed_end ) ) { return; }
+			}
+			YoOhw_COS_Events::record( array(
+				'wp_user_id'   => $user_id,
+				'event_source' => self::EVENT_SOURCE,
+				'event_type'   => $type,
+				'object_type'  => $role_key,
+				'description'  => sanitize_text_field( $role_label ),
+			) );
+		} finally {
+			$wpdb->suppress_errors( $suppress );
+			YoOhw_COS_Reset_Guard::leave();
+		}
+	}
+
+	public static function delete_milestones( int $user_id ): void {
+		global $wpdb;
+		if ( is_multisite() ) { return; }
+		$suppress = $wpdb->suppress_errors();
+		try {
+			$wpdb->delete( YoOhw_COS_DB::events_table(), array( 'wp_user_id' => $user_id, 'event_source' => self::EVENT_SOURCE ), array( '%d', '%s' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Delete only the subject's private milestones.
+		} finally {
+			$wpdb->suppress_errors( $suppress );
+		}
+	}
+
+	/** Read only after resolving the same permissions and unique link as the summary. */
+	public static function profile_milestones( array $customer, int $limit ): array {
+		if ( ! self::milestones_available() || ! current_user_can( 'manage_woocommerce' ) ) { return array(); }
+		$user_id = self::linked_user( $customer );
+		if ( ! $user_id || ! current_user_can( 'edit_user', $user_id ) ) { return array(); }
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Only the verified WordPress subject owns AAP milestones.
+			'SELECT id, event_type, event_source, description, created_at FROM %i WHERE wp_user_id = %d AND customer_id IS NULL AND event_source = %s ORDER BY created_at DESC, id DESC LIMIT %d',
+			YoOhw_COS_DB::events_table(), $user_id, self::EVENT_SOURCE, $limit
+		), ARRAY_A );
+		$labels = self::milestone_labels();
+		return ! $wpdb->last_error && is_array( $rows ) ? array_values( array_filter( $rows, static function ( $row ) use ( $labels ) {
+			return isset( $labels[ $row['event_type'] ] );
+		} ) ) : array();
+	}
+
 	public static function render_panel( array $customer ): void {
 		$provider = 'WCAAP_Customer_Summary';
 		if ( ! current_user_can( 'manage_woocommerce' ) || ! defined( $provider . '::VERSION' ) || 2 !== $provider::VERSION || ! is_callable( array( $provider, 'read' ) ) ) {
@@ -23,16 +107,21 @@ final class YoOhw_COS_AAP_Integration {
 
 	/** A CRM ID and a WordPress user ID are separate namespaces. No email/phone fallback. */
 	private static function linked_user( array $customer ): int {
-		global $wpdb;
 		$user_id = self::positive_id( $customer['wp_user_id'] ?? null );
 		$customer_id = self::positive_id( $customer['id'] ?? null );
 		if ( ! $user_id || ! $customer_id || ! get_userdata( $user_id ) ) {
 			return 0;
 		}
-		$ids = $wpdb->get_col( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the persisted, unique CRM link without mutating identity state.
-			'SELECT id FROM %i WHERE wp_user_id = %d ORDER BY id LIMIT 2', YoOhw_COS_DB::customers_table(), $user_id
-		) );
-		return ! $wpdb->last_error && is_array( $ids ) && 1 === count( $ids ) && $customer_id === self::positive_id( $ids[0] ) ? $user_id : 0;
+		$links = self::linked_profiles( $user_id );
+		return 1 === count( $links ) && $customer_id === self::positive_id( $links[0]['id'] ) ? $user_id : 0;
+	}
+
+	private static function linked_profiles( int $user_id ): array {
+		global $wpdb;
+		$links = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the persisted, unique CRM link without mutating identity state.
+			'SELECT id, email FROM %i WHERE wp_user_id = %d ORDER BY id LIMIT 2', YoOhw_COS_DB::customers_table(), $user_id
+		), ARRAY_A );
+		return ! $wpdb->last_error && is_array( $links ) ? $links : array();
 	}
 
 	private static function positive_id( $value ): int {
