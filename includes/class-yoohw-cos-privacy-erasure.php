@@ -39,17 +39,17 @@ final class YoOhw_COS_Privacy_Erasure {
 			return null;
 		}
 		if ( null === $secret ) {
-			$row = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i LIMIT 1' . $lock, $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
+			$row = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i LIMIT 1' . $lock, $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- The optional lock clause is a fixed SQL literal. The table and identity values are prepared.
 			return '' === $wpdb->last_error && null === $row ? false : null;
 		}
 		if ( ! is_string( $secret ) || ! preg_match( '/^[a-f0-9]{64}$/D', $secret ) ) {
 			return null;
 		}
-		$unknown = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE hash_version <> 1 LIMIT 1' . $lock, $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
+		$unknown = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE hash_version <> 1 LIMIT 1' . $lock, $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- The optional lock clause is a fixed SQL literal. The table and identity values are prepared.
 		if ( '' !== $wpdb->last_error || null !== $unknown ) { return null; }
 		foreach ( self::identity_values( $identity ) as $kind => $value ) {
 			$digest = hash_hmac( 'sha256', $kind . '|' . $value, hex2bin( $secret ) );
-			$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE identity_kind = %s AND identity_digest = %s AND hash_version = 1 LIMIT 1' . $lock, $table, $kind, $digest ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owned CRM privacy/export state must reflect current rows; no WordPress object API exists.
+			$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE identity_kind = %s AND identity_digest = %s AND hash_version = 1 LIMIT 1' . $lock, $table, $kind, $digest ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- The optional lock clause is a fixed SQL literal. The table and identity values are prepared.
 			if ( '' !== $wpdb->last_error ) {
 				return null;
 			}

@@ -828,7 +828,7 @@ final class YoOhw_COS_Customers {
 
 		$customer = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Custom CRM/integration tables have no WordPress object API; operate on current persisted state.
 			$wpdb->prepare(
-				'SELECT * FROM %i WHERE id = %d LIMIT 1' . ( $current ? ' FOR UPDATE' : '' ),
+				'SELECT * FROM %i WHERE id = %d LIMIT 1' . ( $current ? ' FOR UPDATE' : '' ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- The optional lock clause is a fixed SQL literal. The table and ID are prepared.
 				$table,
 				absint( $customer_id )
 			),

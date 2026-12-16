@@ -2,12 +2,12 @@
 Contributors: yoohw
 Tags: woocommerce, crm, customer, customer management, analytics
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 WC requires at least: 8.2
 WC tested up to: 11.0
-Stable tag: 1.4.5
+Stable tag: 1.4.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -123,10 +123,9 @@ Archive removes a CRM profile from the main customer list. It does not delete Wo
 
 == Changelog ==
 
-= 1.4.5 =
+= 1.4.6 =
 
-Nov 13, 2026.
-
-* Added a read-only Advanced Accounts profile summary with verification, membership, and program information when the supported integration and features are available.
-* Grouped Settings navigation while retaining the scoring and automation tabs, and simplified the Settings heading.
-* Improved Activity table column proportions for clearer event details.
+* Added Advanced Accounts Premium milestones to Recent activity on linked customer profiles, including email and phone verification, program applications, and paid membership status changes when the integration is active.
+* Made Customer task cards on WooCommerce orders more compact, with clearer due dates and overdue labels.
+* Updated the Customers admin menu icon.
+* Added integration support for reading current customer data in batches, looking up a customer’s first recognized order within a date range, and cleaning up registered add-on data during Reset and personal data erasure, even when the add-on is inactive.
