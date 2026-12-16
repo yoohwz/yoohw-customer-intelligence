@@ -128,4 +128,4 @@ Archive removes a CRM profile from the main customer list. It does not delete Wo
 * Added Advanced Accounts Premium milestones to Recent activity on linked customer profiles, including email and phone verification, program applications, and paid membership status changes when the integration is active.
 * Made Customer task cards on WooCommerce orders more compact, with clearer due dates and overdue labels.
 * Updated the Customers admin menu icon.
-* Added integration support for reading current customer and order data in batches and for cleaning up registered add-on data during Reset and personal data erasure, even when the add-on is inactive.
+* Added integration support for reading current customer data in batches, looking up a customer’s first recognized order within a date range, and cleaning up registered add-on data during Reset and personal data erasure, even when the add-on is inactive.
