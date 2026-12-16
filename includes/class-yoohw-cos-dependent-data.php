@@ -127,7 +127,7 @@ final class YoOhw_COS_Dependent_Data {
 		try {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i LIMIT 1', $table ) );
 			$connection = $wpdb->dbh;
-			return $connection instanceof mysqli && 1146 === mysqli_errno( $connection ); // ER_NO_SUCH_TABLE.
+			return $connection instanceof mysqli && 1146 === mysqli_errno( $connection ); // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_errno -- wpdb exposes no numeric error code. Distinguish ER_NO_SUCH_TABLE from restricted grants without matching localized messages.
 		} finally {
 			$wpdb->suppress_errors( $suppressed );
 		}

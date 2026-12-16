@@ -389,13 +389,15 @@ final class YoOhw_COS_Admin_Menu {
 		</svg>
 		SVG;
 
-		if ( function_exists( 'wp_is_valid_icon_name' ) ) {
+		$register_collection = 'wp_register_icon_collection';
+		$register_icon       = 'wp_register_icon';
+		if ( function_exists( 'wp_is_valid_icon_name' ) && is_callable( $register_collection ) && is_callable( $register_icon ) ) {
 			$collection = 'yoohw-customer-intelligence';
 			$icon_name  = $collection . '/customer-segments';
 			$label      = __( 'Customers', 'yoohw-customer-intelligence' );
 
-			if ( wp_register_icon_collection( $collection, array( 'label' => $label, 'public' => false ) )
-				&& wp_register_icon( $icon_name, array( 'label' => $label, 'content' => $svg ) ) ) {
+			if ( $register_collection( $collection, array( 'label' => $label, 'public' => false ) )
+				&& $register_icon( $icon_name, array( 'label' => $label, 'content' => $svg ) ) ) {
 				return $icon_name;
 			}
 		}
